@@ -1,0 +1,205 @@
+const { GoogleGenerativeAI } = require('@google/generative-ai');
+const mineflayer = require('mineflayer');
+const { pathfinder , Movements, goals } = require('mineflayer-pathfinder');
+const { GoalFollow, GoalBlock } = goals;
+const { Vec3 } = require('vec3');
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+
+const bot = mineflayer.createBot({
+  host: '223.236.214.98' ,
+  port: 25565,
+  username: 'claire',
+  auth: 'offline' ,
+  version: false
+});
+
+bot.loadPlugin(pathfinder);
+
+let following = false;
+let target = null;
+let cutting = false;
+let startPos = null;
+
+bot.on('chat', (username, message) => {
+  try {
+    if (message.startsWith('.come')) {
+      const coords = message.match(/^\.come (-?\d+),(-?\d+),(-?\d+)$/);
+      if (coords) {
+        const [_, x , y , z] = coords.map(Number);
+        goTo(new Vec3(x , y , z));
+      }
+      return;
+    }
+
+    if (message === '.throwall') {
+      dropAll();
+      return;
+    }
+
+    if (message === '.followme') {
+      if (!following) {
+        following = true;
+        target = username;
+        follow(username);
+      } else {
+        following = false;
+        target = null;
+        bot.pathfinder.setGoal(null);
+      }
+      return;
+    }
+
+    if (message === '.tree') {
+      if (!cutting) {
+        cutting = true;
+        startPos = bot.entity.position.clone();
+        cutTree();
+      } else {
+        cutting = false;
+        goTo(startPos);
+      }
+      return;
+    }
+
+    if (message.toLowerCase().startsWith('claire')) {
+      askAI(username , message.slice(7).trim());
+      return;
+    }
+  } catch (error) {
+    console.error(`Chat command error: ${error.message}`);
+  }
+});
+
+function follow(username) {
+  const player = bot.players[username];
+  if (!player || !player.entity) return;
+
+  bot.pathfinder.setGoal(new GoalFollow(player.entity, 1), true);
+
+  const interval = setInterval(() => {
+    if (!following || !bot.players[username] || !bot.players[username].entity) {
+      bot.pathfinder.setGoal(null);
+      clearInterval(interval);
+    }
+  }, 1000);
+}
+
+function goTo(targetPos) {
+  try {
+    const doors = bot.findBlocks({
+      matching: (block) => block.name.includes('door') ,
+      maxDistance: 10,
+      count: 5
+    });
+
+    if (doors.length > 0) {
+      const doorPos = bot.blockAt(doors[0]).position;
+      bot.pathfinder.setGoal(new GoalBlock(doorPos.x , doorPos.y, doorPos.z));
+      setTimeout(() => bot.pathfinder.setGoal(new GoalBlock(targetPos.x , targetPos.y , targetPos.z)), 3000);
+    } else {
+      bot.pathfinder.setGoal(new GoalBlock(targetPos.x , targetPos.y , targetPos.z));
+    }
+  } catch (error) {
+    console.error(`Navigation error: ${error.message}`);
+  }
+}
+
+async function cutTree() {
+  const logs = bot.findBlocks({
+    matching: (block) => block.name.includes('log'),
+    maxDistance: 30 ,
+    count: 5
+  });
+
+  if (logs.length === 0) {
+    bot.chat("No trees nearby!");
+    return;
+  }
+
+  const logPos = bot.blockAt(logs[0]).position;
+  const axe = bot.inventory.items().find(item => item.name.includes('axe'));
+
+  if (axe) {
+    await bot.equip(axe, 'hand');
+  }
+
+  await bot.pathfinder.goto(new GoalBlock(logPos.x , logPos.y, logPos.z));
+
+  bot.chat("Chopping tree...");
+
+  let block = bot.blockAt(logPos);
+  while (block && block.name.includes('log')) {
+    try {
+      await bot.dig(block);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      block = bot.blockAt(logPos);
+    } catch (err) {
+      bot.chat("Error while chopping!");
+      console.error(err);
+      return;
+    }
+  }
+
+  bot.chat("Tree chopped!");
+
+  if (cutting) {
+    cutTree();
+  }
+}
+
+async function askAI(username , msg) {
+  try {
+    console.log(`User (${username}): ${userMessage}`);
+
+    const players = bot.players;
+    let who = "Currently detected players:\n";
+    for (const playerName in players) {
+      if (players[playerName] && players[playerName].entity) {
+        const { x , y , z } = players[playerName].entity.position;
+        who += `${playerName}: x: ${Math.round(x)}, y: ${Math.round(y)}, z: ${Math.round(z)}\n`;
+      }
+    }
+
+    const prompt = `
+    You are in a player in Minecraft world and you have control over a bot.
+    You can execute commands like .come x ,y,z to move the bot to specific coordinates.
+    dont write explainations when u know which command to write , if some information is missing then ask in minimal works being player
+    Here are the currently detected players and their coordinates:
+    ${who}
+
+    The user who is chatting is: ${username}
+    Respond to this message: ${msg}`;
+
+    setTimeout(async () => {
+      try {
+        const result = await model.generateContent(prompt);
+        const reply = result.response.text();
+        console.log(`AI: ${aiResponse}`);
+        bot.chat(reply);
+      } catch (error) {
+        console.error(`AI error: ${error.message}`);
+      }
+    } , 2000);
+  } catch (error) {
+    console.error(`Error in chatWithAI: ${error.message}`);
+  }
+}
+
+function dropAll() {
+  try {
+    const items = bot.inventory.items();
+    for (const item of items) {
+      bot.tossStack(item);
+    }
+  } catch (error) {
+    console.error(`Item drop error: ${error.message}`);
+  }
+}
+
+bot.on('error' , err => console.error(`Error: ${err.message}`));
+bot.on('end', () => {
+  console.log('Bot disconnected! Reconnecting in 5s...');
+  setTimeout(() => process.exit(1) , 5000);
+});
