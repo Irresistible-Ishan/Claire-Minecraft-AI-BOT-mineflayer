@@ -1,0 +1,13 @@
+{
+  "name": "claire",
+  "version": "1.0.0",
+  "type": "commonjs",
+  "main": "finalall.js",
+  "dependencies": {
+    "mineflayer": "^4.0.0",
+    "mineflayer-pathfinder": "^2.4.5",
+    "@google/generative-ai": "^1.0.0",
+    "vec3": "^0.1.10",
+    "prismarine-viewer": "^1.26.0"
+  }
+}
