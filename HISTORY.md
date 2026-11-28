@@ -1,5 +1,8 @@
 # History
 
+The dates are approximate depiction of the real data , as i used to only work locally earlier 
+and the github was not involved to handle this project , the commits are backdated around approximate timeline.
+
 Each file under `iterations/` is a working snapshot from the period this bot was built. They are kept as written, with comments removed and API keys moved to environment variables.
 
 | Date | Files | Change |
